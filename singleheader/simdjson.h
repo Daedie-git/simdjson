@@ -47794,6 +47794,8 @@ protected:
    */
   simdjson_inline bool capacity_check(size_t upcoming_bytes);
 
+  void append_double_slow(double v) noexcept;
+
 #if SIMDJSON_SUPPORTS_CONCEPTS && SIMDJSON_CONSTEVAL
   /**
    * Append constevalutil::static_string<Text>. The whole zero-padded array is
@@ -49141,6 +49143,13 @@ simdjson_inline char *write_double(char *p, double v) noexcept {
 } // namespace internal
 
 template <typename Storage>
+simdjson_never_inline void string_builder_base<Storage>::append_double_slow(double v) noexcept {
+  simdjson_indeterminate char scratch[simdjson::internal::to_chars_buffer_size];
+  const char *end = internal::write_double(scratch, v);
+  append_raw(scratch, size_t(end - scratch));
+}
+
+template <typename Storage>
 template <typename number_type, typename>
 simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcept {
   static_assert(std::is_same<number_type, bool>::value ||
@@ -49200,42 +49209,16 @@ simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcep
     // but to_chars over-writes with fixed-size 16/17-byte copies so the
     // compiler can inline mem* (see simdjson::internal::to_chars_buffer_size).
     constexpr size_t max_number_size = simdjson::internal::to_chars_buffer_size;
-    if (capacity_check(max_number_size)) {
-#if SIMDJSON_ENABLE_NAN_INF
-      // Check if the input might be NaN or infinity
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        if (std::isnan(v)) {
-          constexpr char nan_literal[] = "NaN";
-          constexpr size_t nan_len = sizeof(nan_literal) - 1;
-
-          std::memcpy(buffer_data() + position, nan_literal, nan_len);
-          position += nan_len;
-        } else {
-          constexpr char inf_literal[] = "Infinity";
-          constexpr size_t inf_len = sizeof(inf_literal) - 1;
-          if (v < 0) {
-            buffer_data()[position] = '-';
-            ++position;
-          }
-          std::memcpy(buffer_data() + position, inf_literal, inf_len);
-          position += inf_len;
-        }
+    SIMDJSON_IF_CONSTEXPR(std::is_same<Storage, owning_storage>::value) {
+      if (!capacity_check(max_number_size)) {
         return;
       }
-#else
-      // JSON has no NaN or Infinity: write null, as JSON.stringify does.
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        std::memcpy(buffer_data() + position, "null", 4);
-        position += 4;
-        return;
-      }
-#endif
-
-      // We could specialize for float.
-      char *end = simdjson::internal::to_chars(buffer_data() + position, nullptr,
-                                               double(v));
-      position = end - buffer_data();
+    } else if (simdjson_unlikely(max_number_size > Storage::capacity() - position)) {
+      // A bounded caller buffer may fit the number but not the formatter's over-write.
+      append_double_slow(double(v));
+      return;
     }
+    position = size_t(internal::write_double(buffer_data() + position, double(v)) - buffer_data());
   }
 }
 
@@ -50645,6 +50628,8 @@ protected:
    */
   simdjson_inline bool capacity_check(size_t upcoming_bytes);
 
+  void append_double_slow(double v) noexcept;
+
 #if SIMDJSON_SUPPORTS_CONCEPTS && SIMDJSON_CONSTEVAL
   /**
    * Append constevalutil::static_string<Text>. The whole zero-padded array is
@@ -51992,6 +51977,13 @@ simdjson_inline char *write_double(char *p, double v) noexcept {
 } // namespace internal
 
 template <typename Storage>
+simdjson_never_inline void string_builder_base<Storage>::append_double_slow(double v) noexcept {
+  simdjson_indeterminate char scratch[simdjson::internal::to_chars_buffer_size];
+  const char *end = internal::write_double(scratch, v);
+  append_raw(scratch, size_t(end - scratch));
+}
+
+template <typename Storage>
 template <typename number_type, typename>
 simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcept {
   static_assert(std::is_same<number_type, bool>::value ||
@@ -52051,42 +52043,16 @@ simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcep
     // but to_chars over-writes with fixed-size 16/17-byte copies so the
     // compiler can inline mem* (see simdjson::internal::to_chars_buffer_size).
     constexpr size_t max_number_size = simdjson::internal::to_chars_buffer_size;
-    if (capacity_check(max_number_size)) {
-#if SIMDJSON_ENABLE_NAN_INF
-      // Check if the input might be NaN or infinity
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        if (std::isnan(v)) {
-          constexpr char nan_literal[] = "NaN";
-          constexpr size_t nan_len = sizeof(nan_literal) - 1;
-
-          std::memcpy(buffer_data() + position, nan_literal, nan_len);
-          position += nan_len;
-        } else {
-          constexpr char inf_literal[] = "Infinity";
-          constexpr size_t inf_len = sizeof(inf_literal) - 1;
-          if (v < 0) {
-            buffer_data()[position] = '-';
-            ++position;
-          }
-          std::memcpy(buffer_data() + position, inf_literal, inf_len);
-          position += inf_len;
-        }
+    SIMDJSON_IF_CONSTEXPR(std::is_same<Storage, owning_storage>::value) {
+      if (!capacity_check(max_number_size)) {
         return;
       }
-#else
-      // JSON has no NaN or Infinity: write null, as JSON.stringify does.
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        std::memcpy(buffer_data() + position, "null", 4);
-        position += 4;
-        return;
-      }
-#endif
-
-      // We could specialize for float.
-      char *end = simdjson::internal::to_chars(buffer_data() + position, nullptr,
-                                               double(v));
-      position = end - buffer_data();
+    } else if (simdjson_unlikely(max_number_size > Storage::capacity() - position)) {
+      // A bounded caller buffer may fit the number but not the formatter's over-write.
+      append_double_slow(double(v));
+      return;
     }
+    position = size_t(internal::write_double(buffer_data() + position, double(v)) - buffer_data());
   }
 }
 
@@ -53989,6 +53955,8 @@ protected:
    */
   simdjson_inline bool capacity_check(size_t upcoming_bytes);
 
+  void append_double_slow(double v) noexcept;
+
 #if SIMDJSON_SUPPORTS_CONCEPTS && SIMDJSON_CONSTEVAL
   /**
    * Append constevalutil::static_string<Text>. The whole zero-padded array is
@@ -55336,6 +55304,13 @@ simdjson_inline char *write_double(char *p, double v) noexcept {
 } // namespace internal
 
 template <typename Storage>
+simdjson_never_inline void string_builder_base<Storage>::append_double_slow(double v) noexcept {
+  simdjson_indeterminate char scratch[simdjson::internal::to_chars_buffer_size];
+  const char *end = internal::write_double(scratch, v);
+  append_raw(scratch, size_t(end - scratch));
+}
+
+template <typename Storage>
 template <typename number_type, typename>
 simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcept {
   static_assert(std::is_same<number_type, bool>::value ||
@@ -55395,42 +55370,16 @@ simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcep
     // but to_chars over-writes with fixed-size 16/17-byte copies so the
     // compiler can inline mem* (see simdjson::internal::to_chars_buffer_size).
     constexpr size_t max_number_size = simdjson::internal::to_chars_buffer_size;
-    if (capacity_check(max_number_size)) {
-#if SIMDJSON_ENABLE_NAN_INF
-      // Check if the input might be NaN or infinity
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        if (std::isnan(v)) {
-          constexpr char nan_literal[] = "NaN";
-          constexpr size_t nan_len = sizeof(nan_literal) - 1;
-
-          std::memcpy(buffer_data() + position, nan_literal, nan_len);
-          position += nan_len;
-        } else {
-          constexpr char inf_literal[] = "Infinity";
-          constexpr size_t inf_len = sizeof(inf_literal) - 1;
-          if (v < 0) {
-            buffer_data()[position] = '-';
-            ++position;
-          }
-          std::memcpy(buffer_data() + position, inf_literal, inf_len);
-          position += inf_len;
-        }
+    SIMDJSON_IF_CONSTEXPR(std::is_same<Storage, owning_storage>::value) {
+      if (!capacity_check(max_number_size)) {
         return;
       }
-#else
-      // JSON has no NaN or Infinity: write null, as JSON.stringify does.
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        std::memcpy(buffer_data() + position, "null", 4);
-        position += 4;
-        return;
-      }
-#endif
-
-      // We could specialize for float.
-      char *end = simdjson::internal::to_chars(buffer_data() + position, nullptr,
-                                               double(v));
-      position = end - buffer_data();
+    } else if (simdjson_unlikely(max_number_size > Storage::capacity() - position)) {
+      // A bounded caller buffer may fit the number but not the formatter's over-write.
+      append_double_slow(double(v));
+      return;
     }
+    position = size_t(internal::write_double(buffer_data() + position, double(v)) - buffer_data());
   }
 }
 
@@ -57314,6 +57263,8 @@ protected:
    */
   simdjson_inline bool capacity_check(size_t upcoming_bytes);
 
+  void append_double_slow(double v) noexcept;
+
 #if SIMDJSON_SUPPORTS_CONCEPTS && SIMDJSON_CONSTEVAL
   /**
    * Append constevalutil::static_string<Text>. The whole zero-padded array is
@@ -58661,6 +58612,13 @@ simdjson_inline char *write_double(char *p, double v) noexcept {
 } // namespace internal
 
 template <typename Storage>
+simdjson_never_inline void string_builder_base<Storage>::append_double_slow(double v) noexcept {
+  simdjson_indeterminate char scratch[simdjson::internal::to_chars_buffer_size];
+  const char *end = internal::write_double(scratch, v);
+  append_raw(scratch, size_t(end - scratch));
+}
+
+template <typename Storage>
 template <typename number_type, typename>
 simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcept {
   static_assert(std::is_same<number_type, bool>::value ||
@@ -58720,42 +58678,16 @@ simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcep
     // but to_chars over-writes with fixed-size 16/17-byte copies so the
     // compiler can inline mem* (see simdjson::internal::to_chars_buffer_size).
     constexpr size_t max_number_size = simdjson::internal::to_chars_buffer_size;
-    if (capacity_check(max_number_size)) {
-#if SIMDJSON_ENABLE_NAN_INF
-      // Check if the input might be NaN or infinity
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        if (std::isnan(v)) {
-          constexpr char nan_literal[] = "NaN";
-          constexpr size_t nan_len = sizeof(nan_literal) - 1;
-
-          std::memcpy(buffer_data() + position, nan_literal, nan_len);
-          position += nan_len;
-        } else {
-          constexpr char inf_literal[] = "Infinity";
-          constexpr size_t inf_len = sizeof(inf_literal) - 1;
-          if (v < 0) {
-            buffer_data()[position] = '-';
-            ++position;
-          }
-          std::memcpy(buffer_data() + position, inf_literal, inf_len);
-          position += inf_len;
-        }
+    SIMDJSON_IF_CONSTEXPR(std::is_same<Storage, owning_storage>::value) {
+      if (!capacity_check(max_number_size)) {
         return;
       }
-#else
-      // JSON has no NaN or Infinity: write null, as JSON.stringify does.
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        std::memcpy(buffer_data() + position, "null", 4);
-        position += 4;
-        return;
-      }
-#endif
-
-      // We could specialize for float.
-      char *end = simdjson::internal::to_chars(buffer_data() + position, nullptr,
-                                               double(v));
-      position = end - buffer_data();
+    } else if (simdjson_unlikely(max_number_size > Storage::capacity() - position)) {
+      // A bounded caller buffer may fit the number but not the formatter's over-write.
+      append_double_slow(double(v));
+      return;
     }
+    position = size_t(internal::write_double(buffer_data() + position, double(v)) - buffer_data());
   }
 }
 
@@ -60760,6 +60692,8 @@ protected:
    */
   simdjson_inline bool capacity_check(size_t upcoming_bytes);
 
+  void append_double_slow(double v) noexcept;
+
 #if SIMDJSON_SUPPORTS_CONCEPTS && SIMDJSON_CONSTEVAL
   /**
    * Append constevalutil::static_string<Text>. The whole zero-padded array is
@@ -62107,6 +62041,13 @@ simdjson_inline char *write_double(char *p, double v) noexcept {
 } // namespace internal
 
 template <typename Storage>
+simdjson_never_inline void string_builder_base<Storage>::append_double_slow(double v) noexcept {
+  simdjson_indeterminate char scratch[simdjson::internal::to_chars_buffer_size];
+  const char *end = internal::write_double(scratch, v);
+  append_raw(scratch, size_t(end - scratch));
+}
+
+template <typename Storage>
 template <typename number_type, typename>
 simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcept {
   static_assert(std::is_same<number_type, bool>::value ||
@@ -62166,42 +62107,16 @@ simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcep
     // but to_chars over-writes with fixed-size 16/17-byte copies so the
     // compiler can inline mem* (see simdjson::internal::to_chars_buffer_size).
     constexpr size_t max_number_size = simdjson::internal::to_chars_buffer_size;
-    if (capacity_check(max_number_size)) {
-#if SIMDJSON_ENABLE_NAN_INF
-      // Check if the input might be NaN or infinity
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        if (std::isnan(v)) {
-          constexpr char nan_literal[] = "NaN";
-          constexpr size_t nan_len = sizeof(nan_literal) - 1;
-
-          std::memcpy(buffer_data() + position, nan_literal, nan_len);
-          position += nan_len;
-        } else {
-          constexpr char inf_literal[] = "Infinity";
-          constexpr size_t inf_len = sizeof(inf_literal) - 1;
-          if (v < 0) {
-            buffer_data()[position] = '-';
-            ++position;
-          }
-          std::memcpy(buffer_data() + position, inf_literal, inf_len);
-          position += inf_len;
-        }
+    SIMDJSON_IF_CONSTEXPR(std::is_same<Storage, owning_storage>::value) {
+      if (!capacity_check(max_number_size)) {
         return;
       }
-#else
-      // JSON has no NaN or Infinity: write null, as JSON.stringify does.
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        std::memcpy(buffer_data() + position, "null", 4);
-        position += 4;
-        return;
-      }
-#endif
-
-      // We could specialize for float.
-      char *end = simdjson::internal::to_chars(buffer_data() + position, nullptr,
-                                               double(v));
-      position = end - buffer_data();
+    } else if (simdjson_unlikely(max_number_size > Storage::capacity() - position)) {
+      // A bounded caller buffer may fit the number but not the formatter's over-write.
+      append_double_slow(double(v));
+      return;
     }
+    position = size_t(internal::write_double(buffer_data() + position, double(v)) - buffer_data());
   }
 }
 
@@ -64543,6 +64458,8 @@ protected:
    */
   simdjson_inline bool capacity_check(size_t upcoming_bytes);
 
+  void append_double_slow(double v) noexcept;
+
 #if SIMDJSON_SUPPORTS_CONCEPTS && SIMDJSON_CONSTEVAL
   /**
    * Append constevalutil::static_string<Text>. The whole zero-padded array is
@@ -65890,6 +65807,13 @@ simdjson_inline char *write_double(char *p, double v) noexcept {
 } // namespace internal
 
 template <typename Storage>
+simdjson_never_inline void string_builder_base<Storage>::append_double_slow(double v) noexcept {
+  simdjson_indeterminate char scratch[simdjson::internal::to_chars_buffer_size];
+  const char *end = internal::write_double(scratch, v);
+  append_raw(scratch, size_t(end - scratch));
+}
+
+template <typename Storage>
 template <typename number_type, typename>
 simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcept {
   static_assert(std::is_same<number_type, bool>::value ||
@@ -65949,42 +65873,16 @@ simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcep
     // but to_chars over-writes with fixed-size 16/17-byte copies so the
     // compiler can inline mem* (see simdjson::internal::to_chars_buffer_size).
     constexpr size_t max_number_size = simdjson::internal::to_chars_buffer_size;
-    if (capacity_check(max_number_size)) {
-#if SIMDJSON_ENABLE_NAN_INF
-      // Check if the input might be NaN or infinity
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        if (std::isnan(v)) {
-          constexpr char nan_literal[] = "NaN";
-          constexpr size_t nan_len = sizeof(nan_literal) - 1;
-
-          std::memcpy(buffer_data() + position, nan_literal, nan_len);
-          position += nan_len;
-        } else {
-          constexpr char inf_literal[] = "Infinity";
-          constexpr size_t inf_len = sizeof(inf_literal) - 1;
-          if (v < 0) {
-            buffer_data()[position] = '-';
-            ++position;
-          }
-          std::memcpy(buffer_data() + position, inf_literal, inf_len);
-          position += inf_len;
-        }
+    SIMDJSON_IF_CONSTEXPR(std::is_same<Storage, owning_storage>::value) {
+      if (!capacity_check(max_number_size)) {
         return;
       }
-#else
-      // JSON has no NaN or Infinity: write null, as JSON.stringify does.
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        std::memcpy(buffer_data() + position, "null", 4);
-        position += 4;
-        return;
-      }
-#endif
-
-      // We could specialize for float.
-      char *end = simdjson::internal::to_chars(buffer_data() + position, nullptr,
-                                               double(v));
-      position = end - buffer_data();
+    } else if (simdjson_unlikely(max_number_size > Storage::capacity() - position)) {
+      // A bounded caller buffer may fit the number but not the formatter's over-write.
+      append_double_slow(double(v));
+      return;
     }
+    position = size_t(internal::write_double(buffer_data() + position, double(v)) - buffer_data());
   }
 }
 
@@ -67784,6 +67682,8 @@ protected:
    */
   simdjson_inline bool capacity_check(size_t upcoming_bytes);
 
+  void append_double_slow(double v) noexcept;
+
 #if SIMDJSON_SUPPORTS_CONCEPTS && SIMDJSON_CONSTEVAL
   /**
    * Append constevalutil::static_string<Text>. The whole zero-padded array is
@@ -69131,6 +69031,13 @@ simdjson_inline char *write_double(char *p, double v) noexcept {
 } // namespace internal
 
 template <typename Storage>
+simdjson_never_inline void string_builder_base<Storage>::append_double_slow(double v) noexcept {
+  simdjson_indeterminate char scratch[simdjson::internal::to_chars_buffer_size];
+  const char *end = internal::write_double(scratch, v);
+  append_raw(scratch, size_t(end - scratch));
+}
+
+template <typename Storage>
 template <typename number_type, typename>
 simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcept {
   static_assert(std::is_same<number_type, bool>::value ||
@@ -69190,42 +69097,16 @@ simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcep
     // but to_chars over-writes with fixed-size 16/17-byte copies so the
     // compiler can inline mem* (see simdjson::internal::to_chars_buffer_size).
     constexpr size_t max_number_size = simdjson::internal::to_chars_buffer_size;
-    if (capacity_check(max_number_size)) {
-#if SIMDJSON_ENABLE_NAN_INF
-      // Check if the input might be NaN or infinity
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        if (std::isnan(v)) {
-          constexpr char nan_literal[] = "NaN";
-          constexpr size_t nan_len = sizeof(nan_literal) - 1;
-
-          std::memcpy(buffer_data() + position, nan_literal, nan_len);
-          position += nan_len;
-        } else {
-          constexpr char inf_literal[] = "Infinity";
-          constexpr size_t inf_len = sizeof(inf_literal) - 1;
-          if (v < 0) {
-            buffer_data()[position] = '-';
-            ++position;
-          }
-          std::memcpy(buffer_data() + position, inf_literal, inf_len);
-          position += inf_len;
-        }
+    SIMDJSON_IF_CONSTEXPR(std::is_same<Storage, owning_storage>::value) {
+      if (!capacity_check(max_number_size)) {
         return;
       }
-#else
-      // JSON has no NaN or Infinity: write null, as JSON.stringify does.
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        std::memcpy(buffer_data() + position, "null", 4);
-        position += 4;
-        return;
-      }
-#endif
-
-      // We could specialize for float.
-      char *end = simdjson::internal::to_chars(buffer_data() + position, nullptr,
-                                               double(v));
-      position = end - buffer_data();
+    } else if (simdjson_unlikely(max_number_size > Storage::capacity() - position)) {
+      // A bounded caller buffer may fit the number but not the formatter's over-write.
+      append_double_slow(double(v));
+      return;
     }
+    position = size_t(internal::write_double(buffer_data() + position, double(v)) - buffer_data());
   }
 }
 
@@ -71056,6 +70937,8 @@ protected:
    */
   simdjson_inline bool capacity_check(size_t upcoming_bytes);
 
+  void append_double_slow(double v) noexcept;
+
 #if SIMDJSON_SUPPORTS_CONCEPTS && SIMDJSON_CONSTEVAL
   /**
    * Append constevalutil::static_string<Text>. The whole zero-padded array is
@@ -72403,6 +72286,13 @@ simdjson_inline char *write_double(char *p, double v) noexcept {
 } // namespace internal
 
 template <typename Storage>
+simdjson_never_inline void string_builder_base<Storage>::append_double_slow(double v) noexcept {
+  simdjson_indeterminate char scratch[simdjson::internal::to_chars_buffer_size];
+  const char *end = internal::write_double(scratch, v);
+  append_raw(scratch, size_t(end - scratch));
+}
+
+template <typename Storage>
 template <typename number_type, typename>
 simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcept {
   static_assert(std::is_same<number_type, bool>::value ||
@@ -72462,42 +72352,16 @@ simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcep
     // but to_chars over-writes with fixed-size 16/17-byte copies so the
     // compiler can inline mem* (see simdjson::internal::to_chars_buffer_size).
     constexpr size_t max_number_size = simdjson::internal::to_chars_buffer_size;
-    if (capacity_check(max_number_size)) {
-#if SIMDJSON_ENABLE_NAN_INF
-      // Check if the input might be NaN or infinity
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        if (std::isnan(v)) {
-          constexpr char nan_literal[] = "NaN";
-          constexpr size_t nan_len = sizeof(nan_literal) - 1;
-
-          std::memcpy(buffer_data() + position, nan_literal, nan_len);
-          position += nan_len;
-        } else {
-          constexpr char inf_literal[] = "Infinity";
-          constexpr size_t inf_len = sizeof(inf_literal) - 1;
-          if (v < 0) {
-            buffer_data()[position] = '-';
-            ++position;
-          }
-          std::memcpy(buffer_data() + position, inf_literal, inf_len);
-          position += inf_len;
-        }
+    SIMDJSON_IF_CONSTEXPR(std::is_same<Storage, owning_storage>::value) {
+      if (!capacity_check(max_number_size)) {
         return;
       }
-#else
-      // JSON has no NaN or Infinity: write null, as JSON.stringify does.
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        std::memcpy(buffer_data() + position, "null", 4);
-        position += 4;
-        return;
-      }
-#endif
-
-      // We could specialize for float.
-      char *end = simdjson::internal::to_chars(buffer_data() + position, nullptr,
-                                               double(v));
-      position = end - buffer_data();
+    } else if (simdjson_unlikely(max_number_size > Storage::capacity() - position)) {
+      // A bounded caller buffer may fit the number but not the formatter's over-write.
+      append_double_slow(double(v));
+      return;
     }
+    position = size_t(internal::write_double(buffer_data() + position, double(v)) - buffer_data());
   }
 }
 
@@ -74341,6 +74205,8 @@ protected:
    */
   simdjson_inline bool capacity_check(size_t upcoming_bytes);
 
+  void append_double_slow(double v) noexcept;
+
 #if SIMDJSON_SUPPORTS_CONCEPTS && SIMDJSON_CONSTEVAL
   /**
    * Append constevalutil::static_string<Text>. The whole zero-padded array is
@@ -75688,6 +75554,13 @@ simdjson_inline char *write_double(char *p, double v) noexcept {
 } // namespace internal
 
 template <typename Storage>
+simdjson_never_inline void string_builder_base<Storage>::append_double_slow(double v) noexcept {
+  simdjson_indeterminate char scratch[simdjson::internal::to_chars_buffer_size];
+  const char *end = internal::write_double(scratch, v);
+  append_raw(scratch, size_t(end - scratch));
+}
+
+template <typename Storage>
 template <typename number_type, typename>
 simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcept {
   static_assert(std::is_same<number_type, bool>::value ||
@@ -75747,42 +75620,16 @@ simdjson_inline void string_builder_base<Storage>::append(number_type v) noexcep
     // but to_chars over-writes with fixed-size 16/17-byte copies so the
     // compiler can inline mem* (see simdjson::internal::to_chars_buffer_size).
     constexpr size_t max_number_size = simdjson::internal::to_chars_buffer_size;
-    if (capacity_check(max_number_size)) {
-#if SIMDJSON_ENABLE_NAN_INF
-      // Check if the input might be NaN or infinity
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        if (std::isnan(v)) {
-          constexpr char nan_literal[] = "NaN";
-          constexpr size_t nan_len = sizeof(nan_literal) - 1;
-
-          std::memcpy(buffer_data() + position, nan_literal, nan_len);
-          position += nan_len;
-        } else {
-          constexpr char inf_literal[] = "Infinity";
-          constexpr size_t inf_len = sizeof(inf_literal) - 1;
-          if (v < 0) {
-            buffer_data()[position] = '-';
-            ++position;
-          }
-          std::memcpy(buffer_data() + position, inf_literal, inf_len);
-          position += inf_len;
-        }
+    SIMDJSON_IF_CONSTEXPR(std::is_same<Storage, owning_storage>::value) {
+      if (!capacity_check(max_number_size)) {
         return;
       }
-#else
-      // JSON has no NaN or Infinity: write null, as JSON.stringify does.
-      if (simdjson_unlikely(!std::isfinite(v))) {
-        std::memcpy(buffer_data() + position, "null", 4);
-        position += 4;
-        return;
-      }
-#endif
-
-      // We could specialize for float.
-      char *end = simdjson::internal::to_chars(buffer_data() + position, nullptr,
-                                               double(v));
-      position = end - buffer_data();
+    } else if (simdjson_unlikely(max_number_size > Storage::capacity() - position)) {
+      // A bounded caller buffer may fit the number but not the formatter's over-write.
+      append_double_slow(double(v));
+      return;
     }
+    position = size_t(internal::write_double(buffer_data() + position, double(v)) - buffer_data());
   }
 }
 

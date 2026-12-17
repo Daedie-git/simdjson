@@ -386,6 +386,8 @@ protected:
    */
   simdjson_inline bool capacity_check(size_t upcoming_bytes);
 
+  void append_double_slow(double v) noexcept;
+
 #if SIMDJSON_SUPPORTS_CONCEPTS && SIMDJSON_CONSTEVAL
   /**
    * Append constevalutil::static_string<Text>. The whole zero-padded array is
