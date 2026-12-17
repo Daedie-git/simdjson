@@ -73,6 +73,47 @@ concept contiguous_string_range =
 } // namespace internal
 #endif
 
+struct owning_storage {
+  simdjson_inline char *data() noexcept { return &buffer[0]; }
+  simdjson_inline const char *data() const noexcept { return buffer.data(); }
+  simdjson_inline size_t capacity() const noexcept { return buffer.size(); }
+  inline bool grow(size_t desired_capacity, size_t bytes_to_copy);
+  simdjson_inline void invalidate() noexcept { std::string().swap(buffer); }
+
+  // Only the written prefix holds JSON. The string lets move_to() hand the
+  // result over without a copy.
+  std::string buffer{};
+};
+
+// The caller owns a buffer whose size (not capacity) is its writable extent.
+template <typename Container>
+struct non_owning_storage {
+  using container_type = Container;
+  using value_type = typename Container::value_type;
+  static_assert(std::is_same<value_type, char>::value || std::is_same<value_type, unsigned char>::value,
+                "Container::value_type must be a char type");
+
+  simdjson_inline explicit non_owning_storage(Container &ref) noexcept : container(ref) {}
+  simdjson_inline char *data() noexcept { return reinterpret_cast<char *>(container.data()); }
+  simdjson_inline const char *data() const noexcept {
+    const auto *p = container.data();
+    return p ? reinterpret_cast<const char *>(p) : "";
+  }
+  simdjson_inline size_t capacity() const noexcept { return container.size(); }
+  inline bool grow(size_t desired_capacity, size_t) noexcept {
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+    try { container.resize(desired_capacity); } catch (...) { return false; }
+#else
+    container.resize(desired_capacity);
+#endif
+    return true;
+  }
+  simdjson_inline void invalidate() noexcept { container.clear(); }
+
+private:
+  Container &container;
+};
+
 /**
  * A builder for JSON strings representing documents. This is a low-level
  * builder that is not meant to be used directly by end-users. Though it
@@ -82,16 +123,9 @@ concept contiguous_string_range =
  * Ultimately, this class can support kernel-specific optimizations. E.g.,
  * it may make use of SIMD instructions to escape strings faster.
  */
-class string_builder {
+template <typename Storage>
+class string_builder_base : protected Storage {
 public:
-  simdjson_inline string_builder(size_t initial_capacity = DEFAULT_INITIAL_CAPACITY);
-  string_builder(const string_builder &) = delete;
-  string_builder &operator=(const string_builder &) = delete;
-  string_builder(string_builder &&) noexcept = default;
-  string_builder &operator=(string_builder &&) noexcept = default;
-
-  static constexpr size_t DEFAULT_INITIAL_CAPACITY = 1024;
-
   /**
    * Append number (includes Booleans). Booleans are mapped to the strings
    * false and true. Numbers are converted to strings abiding by the JSON standard.
@@ -216,7 +250,7 @@ public:
   simdjson_inline void append(const T &opt);
 
   template <typename T>
-  requires(require_custom_serialization<T>)
+  requires(require_custom_serialization<T> && std::is_same_v<Storage, owning_storage>)
   simdjson_inline void append(T &&val);
 
   // Support for string-like types
@@ -274,22 +308,6 @@ public:
   simdjson_inline operator std::string() const & noexcept(false);
 
   /**
-   * Moves the written JSON buffer out of the builder into an std::string,
-   * see move_to(). The builder is left empty and can be reused.
-   * Throws if memory allocation failed.
-   *
-   * Used for copy-initialization from an rvalue, e.g.
-   * `std::string s = std::move(builder);`, and for `return builder;` from a
-   * function returning std::string (implicit move, C++20 or as an extension).
-   * Direct-initialization, `std::string s(std::move(builder));`, may copy
-   * through operator std::string_view() instead, depending on the compiler.
-   *
-   * The result may not be valid UTF-8 if some of your content was not valid UTF-8.
-   * Use validate_unicode() to check the content if needed.
-   */
-  inline operator std::string() && noexcept(false);
-
-  /**
    * Creates an std::string_view from the written JSON buffer.
    * Throws if memory allocation failed.
    *
@@ -320,20 +338,6 @@ public:
   simdjson_inline simdjson_result<const char *> c_str() noexcept;
 
   /**
-   * Moves the written JSON buffer into out, replacing its content, without
-   * copying it. When the content fills at most half of the buffer, it is
-   * copied instead, so that a small result does not keep the whole buffer
-   * allocated. The builder is left empty: it keeps its buffer when the
-   * content was copied, and gives up its memory when the buffer was moved.
-   * Returns an error, and leaves out and the builder unchanged, if memory
-   * allocation failed.
-   *
-   * The result may not be valid UTF-8 if some of your content was not valid UTF-8.
-   * Use validate_unicode() to check the content.
-   */
-  simdjson_warn_unused inline error_code move_to(std::string &out) noexcept;
-
-  /**
    * Return true if the content is valid UTF-8.
    */
   simdjson_inline bool validate_unicode() const noexcept;
@@ -354,7 +358,7 @@ public:
   // ============================================================
   simdjson_inline char *unsafe_data() noexcept { return buffer_data(); }
   simdjson_inline size_t unsafe_position() const noexcept { return position; }
-  simdjson_inline size_t unsafe_capacity() const noexcept { return capacity; }
+  simdjson_inline size_t unsafe_capacity() const noexcept { return Storage::capacity(); }
   simdjson_inline void unsafe_set_position(size_t p) noexcept { position = p; }
   /// Make capacity available for at least `n` more bytes after the current
   /// position. Returns false if the allocation failed.
@@ -364,7 +368,17 @@ public:
   }
   simdjson_inline bool unsafe_is_valid() const noexcept { return is_valid; }
 
-private:
+protected:
+  string_builder_base() noexcept = default;
+  string_builder_base(const string_builder_base &) = default;
+  string_builder_base &operator=(const string_builder_base &) = default;
+  string_builder_base(string_builder_base &&) noexcept = default;
+  string_builder_base &operator=(string_builder_base &&) noexcept = default;
+
+  template <typename S = Storage>
+  simdjson_inline explicit string_builder_base(typename S::container_type &container) noexcept
+    : Storage(container) {}
+
   /**
    * Returns true if we can write at least upcoming_bytes bytes.
    * The underlying buffer is reallocated if needed. It is designed
@@ -401,26 +415,73 @@ private:
    */
   simdjson_inline void set_valid(bool valid) noexcept;
 
-  simdjson_inline char *buffer_data() noexcept { return &buffer[0]; }
-  simdjson_inline const char *buffer_data() const noexcept { return buffer.data(); }
+  simdjson_inline char *buffer_data() noexcept { return Storage::data(); }
+  simdjson_inline const char *buffer_data() const noexcept { return Storage::data(); }
 
-  // We own capacity bytes: buffer.size() == capacity. Only the first position
-  // bytes hold JSON. A std::string lets move_to() hand the result over
-  // without a copy.
-  std::string buffer{};
   size_t position{0};
-  size_t capacity{0};
   bool is_valid{true};
+};
+
+class string_builder : public string_builder_base<owning_storage> {
+public:
+  static constexpr size_t DEFAULT_INITIAL_CAPACITY = 1024;
+  simdjson_inline string_builder(size_t initial_capacity = DEFAULT_INITIAL_CAPACITY);
+  string_builder(const string_builder &) = delete;
+  string_builder &operator=(const string_builder &) = delete;
+  string_builder(string_builder &&) noexcept = default;
+  string_builder &operator=(string_builder &&) noexcept = default;
+
+#if SIMDJSON_EXCEPTIONS
+  using string_builder_base<owning_storage>::operator std::string;
+
+  /**
+   * Moves the written JSON buffer out of the builder into an std::string,
+   * see move_to(). The builder is left empty and can be reused.
+   * Throws if memory allocation failed.
+   *
+   * Used for copy-initialization from an rvalue, e.g.
+   * `std::string s = std::move(builder);`, and for `return builder;` from a
+   * function returning std::string (implicit move, C++20 or as an extension).
+   * Direct-initialization, `std::string s(std::move(builder));`, may copy
+   * through operator std::string_view() instead, depending on the compiler.
+   *
+   * The result may not be valid UTF-8 if some of your content was not valid UTF-8.
+   * Use validate_unicode() to check the content if needed.
+   */
+  inline operator std::string() && noexcept(false);
+#endif
+
+  /**
+   * Moves the written JSON buffer into out, replacing its content, without
+   * copying it. When the content fills at most half of the buffer, it is
+   * copied instead, so that a small result does not keep the whole buffer
+   * allocated. The builder is left empty: it keeps its buffer when the
+   * content was copied, and gives up its memory when the buffer was moved.
+   * Returns an error, and leaves out and the builder unchanged, if memory
+   * allocation failed.
+   *
+   * The result may not be valid UTF-8 if some of your content was not valid UTF-8.
+   * Use validate_unicode() to check the content.
+   */
+  simdjson_warn_unused inline error_code move_to(std::string &out) noexcept;
+};
+
+template <typename Container>
+class string_builder_ref : public string_builder_base<non_owning_storage<Container>> {
+public:
+  simdjson_inline explicit string_builder_ref(Container &container) noexcept
+    : string_builder_base<non_owning_storage<Container>>(container) {}
 };
 
 namespace internal {
 // Appends value as a JSON value. A char is a one-character string, as in
 // append_key_value(): string_builder::append(char) appends a raw character.
-template <typename T>
-simdjson_inline void append_value(string_builder &b, const T &value) {
+template <typename Builder, typename T>
+simdjson_inline void append_value(Builder &b, const T &value) {
   b.append(value);
 }
-simdjson_inline void append_value(string_builder &b, char value) {
+template <typename Builder>
+simdjson_inline void append_value(Builder &b, char value) {
   b.escape_and_append_with_quotes(value);
 }
 } // namespace internal
